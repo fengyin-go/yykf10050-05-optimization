@@ -63,6 +63,38 @@ export async function downloadEntries(
   URL.revokeObjectURL(url)
 }
 
+// ---- 风险命中裁定：证据核对、重算、签字回执、词库适用范围 ----
+
+export async function getRiskEvidence(id: number): Promise<Record<string, any>> {
+  const response = await request(`/api/risk_result/${id}/evidence`)
+  return await response.json()
+}
+
+export async function getSignature(id: number): Promise<Record<string, any> | null> {
+  const response = await request(`/api/risk_result/${id}/signature`)
+  if (response.status === 404) return null
+  return await response.json()
+}
+
+export async function recomputeRisk(id: number): Promise<ActionResult> {
+  const response = await request(`/api/risk_result/${id}/recompute`, {
+    method: 'POST',
+    body: '{}',
+  })
+  return await response.json()
+}
+
+export async function changeKeywordScope(
+  id: number,
+  body: Record<string, unknown>,
+): Promise<ActionResult> {
+  const response = await request(`/api/keyword/${id}/scope`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+  return await response.json()
+}
+
 export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')

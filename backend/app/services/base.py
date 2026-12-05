@@ -44,9 +44,15 @@ class BaseModuleService:
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
 
-    def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    def create_entry(self, values: dict[str, Any], payload: Any = None) -> tuple[dict[str, Any] | None, list[str]]:
         with store.edit(self.MODULE):
-            return self._create_entry(values)
+            entry, missing = self._create_entry(values)
+        if missing:
+            return None, missing
+        # 事务已提交后执行跨模块编排（例如条款登记后生成风险候选），
+        # 避免在写事务内打开另一个模块的写事务造成锁等待。
+        self.after_registration(entry, payload)
+        return entry, []
 
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
@@ -68,6 +74,34 @@ class BaseModuleService:
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
             return self._run_action(entry_id, action)
+
+    def update_entry(
+        self, entry_id: int, values: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
+        """通用字段更新；提交后调用 ``after_update`` 跨模块钩子。"""
+        changed: dict[str, Any] = {}
+        with store.edit(self.MODULE):
+            entry = store.find(self.MODULE, entry_id)
+            if entry is None:
+                return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+            updatable = set(self.LIST_FIELDS) | {"适用范围", "规则编号", "启用"}
+            for field, value in (values or {}).items():
+                if field in updatable and value is not None:
+                    entry[field] = value
+                    changed[field] = value
+        self.after_update(entry, changed, values or {})
+        return entry, ""
+
+    def after_update(
+        self, entry: dict[str, Any], changed: dict[str, Any], values: dict[str, Any]
+    ) -> None:
+        """记录更新提交后的钩子，默认无动作。"""
+
+    def handle_action(self, entry_id: int, action: str, payload: Any = None) -> dict[str, Any]:
+        """动作接口的结构化出口：默认包装通用状态流转，子类可覆写以承载
+        冲突/回执等业务结果（例如风险评估签字的词库版本核对）。"""
+        entry, message = self.run_action(entry_id, action)
+        return {"ok": entry is not None, "message": message, "entry": entry, "data": None}
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
@@ -109,6 +143,9 @@ class BaseModuleService:
 
     def after_create(self, entry):
         pass
+
+    def after_registration(self, entry: dict[str, Any], payload: Any = None) -> None:
+        """登记事务提交后的跨模块编排钩子，默认无动作。"""
 
     def after_action(self, entry, action):
         pass
